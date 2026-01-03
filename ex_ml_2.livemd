@@ -1,0 +1,950 @@
+<!-- livebook:{"persist_outputs":true} -->
+
+# Elixir ML 2
+
+```elixir
+Mix.install([
+  {:nx, "~> 0.7.3"},
+  {:exla, "~> 0.7.3"},
+  {:benchee, "~> 1.3.1"}
+])
+```
+
+## Chapter 2: Get Comfortable with Nx
+
+### Understanding Nx Tensors
+
+`Nx.tensor/2` is the easiest way to create a tensor from a number, list of numbers, or nested list of numbers.
+
+You'll see three propertries of a tensor every time you inspect its contents: the tensor's _type_, the tensor's _shape_, and the tensor's _data_.
+
+```elixir
+Nx.tensor([1,2,3])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[3]
+  [1, 2, 3]
+>
+```
+
+```elixir
+a = Nx.tensor([[1,2,3], [4,5,6]])
+b = Nx.tensor(1.0)
+c = Nx.tensor([[[[[[1.0, 2]]]]]])
+dbg(a)
+dbg(b)
+dbg(c)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[ex_ml_2.livemd#cell:ia3xlwjlhl7i6q4x:4: (file)]
+a #=> #Nx.Tensor<
+  s64[2][3]
+  [
+    [1, 2, 3],
+    [4, 5, 6]
+  ]
+>
+
+[ex_ml_2.livemd#cell:ia3xlwjlhl7i6q4x:5: (file)]
+b #=> #Nx.Tensor<
+  f32
+  1.0
+>
+
+[ex_ml_2.livemd#cell:ia3xlwjlhl7i6q4x:6: (file)]
+c #=> #Nx.Tensor<
+  f32[1][1][1][1][1][2]
+  [
+    [
+      [
+        [
+          [
+            [1.0, 2.0]
+          ]
+        ]
+      ]
+    ]
+  ]
+>
+
+
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  f32[1][1][1][1][1][2]
+  [
+    [
+      [
+        [
+          [
+            [1.0, 2.0]
+          ]
+        ]
+      ]
+    ]
+  ]
+>
+```
+
+#### Tensors Have a Type
+
+Note how tensor data is not represented in an Elixir list, but instead as raw bytes. The tensor's type tells Nx how to intrepret those raw bytes.
+
+Tensor types are defined by a type class and a bit width.
+
+The type class can be:
+
+* a signed integer | bit-width 8, 16, 32, 64
+
+* an unsigned integer | bit-width 8, 16, 32, 64
+
+* a float | bit-width 16, 32, 64
+
+* a brain float | bit-width 16
+
+* a complex number | bit-width 64, 128
+
+The **brain float** is a special type of floating point number optimized for deep learning. You can specify types when creating tensors using a tuple of `{class, bit-width}`:
+
+* signed int - `{:s, 8}` etc
+* unsigned int - `{:u, 8}` etc
+* float - `{:f, 16}` etc
+* brain float - `{:bf, 16}`
+* complex - `{:c 64}` etc
+
+```elixir
+a = Nx.tensor([1,2,3])
+b = Nx.tensor([1.0, 2.0, 3.0])
+dbg(a)
+dbg(b)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[ex_ml_2.livemd#cell:cue4jtsidj7skuyl:3: (file)]
+a #=> #Nx.Tensor<
+  s64[3]
+  [1, 2, 3]
+>
+
+[ex_ml_2.livemd#cell:cue4jtsidj7skuyl:4: (file)]
+b #=> #Nx.Tensor<
+  f32[3]
+  [1.0, 2.0, 3.0]
+>
+
+
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  f32[3]
+  [1.0, 2.0, 3.0]
+>
+```
+
+```elixir
+# passing the type, in this case, to prevent 'underflow' of v small num
+b = Nx.tensor(1.0e-45, type: {:f, 64})
+
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  f64
+  1.0e-45
+>
+```
+
+#### Tensors Have a Shape
+
+Tensor data is not stored as a list, despite the fact that upon inspection, it appears to be a nested list. Shapes in Nx are expressed using tuples of positive integer values.
+
+A tensor of shape `{2}` has one dimension of size 2. A tensor of shape `{2, 2}` has two dimensions, each of size 2. A tensor of shape `{2, 2, 2}` has three dimensions, each of size 2.
+
+The number of dimensions a tensor has is referred to as its _rank_.
+
+A scalar has no dimension at all and can be thought of as a 0-rank tensor.
+
+```elixir
+Nx.tensor(10)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64
+  10
+>
+```
+
+Nx allows you to define _named_ tensors, tensors with dimension or axis names for more idiomatic tensor manipulation. For example, if you have an image, you might have the dimension names of `:height`, `:width`, and `:channels`.
+
+```elixir
+Nx.tensor([[1,2,3], [4,5,6]], names: [:x, :y])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[x: 2][y: 3]
+  [
+    [1, 2, 3],
+    [4, 5, 6]
+  ]
+>
+```
+
+#### Tensors Have Data
+
+Recall that tensor data is stored as a byte array or an Elixir _binary_, an array of character bytes, and are interpreted as a nested list of values depending on the tensor's shape and type.
+
+When you create a new tensor with `Nx.tensor/2`, Nx traverses the values in each list and rewrites the value in a binary representation. Let's see.
+
+```elixir
+a = Nx.tensor([[1,2,3], [4,5,6]])
+Nx.to_binary(a)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+<<1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 5,
+  0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0>>
+```
+
+Notice the binary representation has no semblance of shape or type.
+
+Because Nx has to turn your data into a binary representation when you use `Nx.tensor/2`, it's more performant to, instead, create tensors using `Nx.from_binary/2`.
+
+```elixir
+<<1::64-signed-native, 2::64-signed-native, 3::64-signed-native>>
+|> Nx.from_binary({:s, 64})
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[3]
+  [1, 2, 3]
+>
+```
+
+The shape can be reshaped using `Nx.reshape/2`
+
+```elixir
+<<1::64-signed-native, 2::64-signed-native, 3::64-signed-native>>
+|> Nx.from_binary({:s, 64})
+|> Nx.reshape({1, 3})
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[1][3]
+  [
+    [1, 2, 3]
+  ]
+>
+```
+
+Notice the usage of the `native` binary modifier. Because Nx operates at the byte level, _endianness matters_. The `native` modifier tells the VM to use your system's native endianness. If you attempt to read binary data from a machine with different endianness, you migth run into problems.
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Tensors Are Immutable
+
+One big difference b/t Nx and other numerical computing libraries is that Nx tensors are immutable, meaning that none of Nx's operations change the tensor's underlying properties. Sometimes immutability can be expensive.
+
+Nx overcomes this limitation of immutability by introducing a programming model that enables Nx operator fusion.
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Using Nx Operations
+
+There are four common types of operations to get comfortable with first:
+
+* shape and type operations
+* element-wise unary operations
+* element-wise binary operations
+* reductions
+
+#### Shape and Type Operations
+
+These work on the shape and type of tensors, obviously.
+
+```elixir
+a = Nx.tensor([1, 2, 3])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[3]
+  [1, 2, 3]
+>
+```
+
+```elixir
+a
+|> Nx.as_type({:f, 32})
+|> Nx.reshape({1, 3, 1})
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  f32[1][3][1]
+  [
+    [
+      [1.0],
+      [2.0],
+      [3.0]
+    ]
+  ]
+>
+```
+
+You'll often use `Nx.reshape/2` and `Nx.as_type/2` to get the data into the right shape and type for the algorithms being used. `Nx.reshape/2` is constant-time and does not manipulate the data in any way.
+
+`Nx.as_type/2` does manipulate the underlying data. It's possible to change it in constant time using `Nx.bitcast/2`, but it will drastically change the values you're working with, usually not the desired behavior.
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Element-wise Unary Operations
+
+These are similar to calling `Enum.map/2` on a list of data with a mathematical operation.
+
+Nx implements a number of operations that work element-wise on the tensor's data, regardless of the degree of nesting present. They work on the flattened representation of tensor data while still preserving the tensor's shape.
+
+If you need to apply a function to every element in a tensor, you should be composing already existing unary operations, and not attempting to manually iterate over every value in the tensor.
+
+```elixir
+a = Nx.tensor([[[-1, -2, -3], [-4, -5, -6]], [[1, 2, 3], [4, 5, 6]]])
+Nx.abs(a)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[2][2][3]
+  [
+    [
+      [1, 2, 3],
+      [4, 5, 6]
+    ],
+    [
+      [1, 2, 3],
+      [4, 5, 6]
+    ]
+  ]
+>
+```
+
+#### Element-wise Binary Operations
+
+You may also want to add, subtract, multiple, and divde the data. Normally, you might use `Enum.zip_with/3` to accomplish this. But again, Nx comes prebuilt with already optimized and ergonomic functions for these scenarios.
+
+```elixir
+a = Nx.tensor([[1,2,3], [4,5,6]])
+b = Nx.tensor([[6,7,8], [9,10,11]])
+
+Nx.add(a, b)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[2][3]
+  [
+    [7, 9, 11],
+    [13, 15, 17]
+  ]
+>
+```
+
+```elixir
+Nx.multiply(a, b)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[2][3]
+  [
+    [6, 14, 24],
+    [36, 50, 66]
+  ]
+>
+```
+
+These are operating on tensors of the same shape? What if they aren't the same shape? Nx will attempt to _broadcast_ the tensors togethers. **Broadcasting** is the process of repeating an operation over the dimensions of two tensors to make their shapes compatible.
+
+Two shapes can be broadcast together only when the following conditions are met:
+
+1. One of the shapes is a scalar OR
+2. Corresponding dimensions have the same size OR one of the dimensions is size 1
+
+If the ranks of shapes do not match, Nx will try to prepend dimensions of size 1 to the lower rank shape to perform broadcasting.
+
+```elixir
+Nx.add(5, Nx.tensor([1,2,3]))
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[3]
+  [6, 7, 8]
+>
+```
+
+```elixir
+Nx.add(
+  Nx.tensor([1,2,3]),
+  Nx.tensor([[4,5,6], [7,8,9]])
+)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[2][3]
+  [
+    [5, 7, 9],
+    [8, 10, 12]
+  ]
+>
+```
+
+#### Reductions
+
+Nx offers a number of out-of-the-box reductions that allow you to compute aggregates over entire tensors or over specific axes.
+
+```elixir
+revenues =
+  Nx.tensor([85, 76, 42, 34, 46, 23, 52, 99, 22, 32, 85, 51])
+
+Nx.sum(revenues)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64
+  647
+>
+```
+
+Nx reductions can work on single axes as well. Imagine you have the revenues from the last four years...
+
+```elixir
+revs = Nx.tensor(
+  [
+    [21, 64, 86, 26, 74, 81, 38, 79, 70, 48, 85, 33],
+    [64, 82, 48, 39, 70, 71, 81, 53, 50, 67, 36, 50],
+    [68, 74, 39, 78, 95, 62, 53, 21, 43, 59, 51, 88],
+    [47, 74, 97, 51, 98, 47, 61, 36, 83, 55, 74, 43]
+  ], names: [:year, :month])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[year: 4][month: 12]
+  [
+    [21, 64, 86, 26, 74, 81, 38, 79, 70, 48, 85, 33],
+    [64, 82, 48, 39, 70, 71, 81, 53, 50, 67, 36, 50],
+    [68, 74, 39, 78, 95, 62, 53, 21, 43, 59, 51, 88],
+    [47, 74, 97, 51, 98, 47, 61, 36, 83, 55, 74, 43]
+  ]
+>
+```
+
+```elixir
+Nx.sum(revs, axes: [:year])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[month: 12]
+  [200, 294, 270, 194, 337, 261, 233, 189, 246, 229, 246, 214]
+>
+```
+
+```elixir
+Nx.sum(revs, axes: [:month])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[year: 4]
+  [705, 711, 731, 766]
+>
+```
+
+### Representing the World
+
+Depending on the type of data you have, there's likely already a common or natural way to represent data as a tensor.
+
+#### Tabular Data
+
+Structured data similar to that in a relational database or CSV file. Each column represents a specific feature of the data. Often represented in two-dimensional tensor with the shape `{num_examples, num_features}`.
+
+`num_examples` corresponds to the total number of examples in the dataset.
+`num_features` corresponds to the total number of features in the tabular data.
+
+Encoding information in this way loses some semantic information about what values in the tensor represent, which needs to be considered when using structured data in a machine learning algorithm. **For example, if you have a field that represents home price and another field that represents interest rate, you'd end up with a tensor that contains values with drastically different orders of magnitudes.**
+
+#### Images
+
+Images are represented as a four-dimensional tensor with shape `{num_examples, height, width, channels}`.
+
+`num_examples` is the number of examples in the dataset
+`height` is the pixel height of the image
+`width` is the pixel width of the image
+`channels` is the number of color channels in the image, which, for an RGB image, would equal 3 because for each pixel there are three colors: red, green, blue.
+
+Occasionally you might find images with shape `{num_examples, channels, height, width}` which is a _channels_first_ representation, as opposed to a _channels_last_ representation.
+
+Historically, PyTorch uses Channels First while TensorFlow uses Channels Last. From a performance perspective, Channels Last is a bit faster when performing operationgs like _convolutions_.
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Video
+
+A video is simply a sequence of images where each frame of the vieo is a tensor representation of an image. It's common to represent video with a tensor shape of `{num_examples, frames, height, width, channels}`.
+
+It has the same dimension representations as for an image, but `frames` represents the number of frames per video example.
+
+For example, one video fimled at 15 frames per second for four seconds at a resolution of 224x224 with three color channels would have a shape of `{1, 60, 224, 224, 3}`.
+
+#### Audio
+
+Audio is represented as a sequence of samples where each sample represents an amplitude or strength of the audio signal at a specific time. The number of samples depends on the audio sampling rate and the total length of a recording. You can also have multiple audio channels.
+
+For example, in a stereo audio file, you have samples for left and right speakers. You can represent audio with a shape: `{num_examples, samples, channels}`.
+
+`num_examples` is the number of examples in the dataset
+`samples` is the number of audio samples in each example
+`channels` is the number of audio channels in each example
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Text
+
+There are many ways to extract numerical representations of text. In models that make use of deep learning, text is usually _tokenized_ in some way.
+
+Tokenization is the process of splitting text into smaller units of representation. For example, text can be tokenized at the character-level, and then assigned a numeric value for each character. Each token can be represented with a one-hot encoding or with a numeric value. So, for example, the english language could be tokenized by 26 x 2 = 42 characters (lower and upper). A one hot encoding representation of the character `a` would be something like:
+
+```
+#Nx.Tensor<
+  u8[42]
+  [1, 0, 0, 0, 0, ...]
+>
+```
+
+(The elipsis is used for brevity in place of the remaining 37 zeroes).
+
+After tokenization you're left with a sequence of numeric values, which means the shape of a numeric representation of text would have a shape `{num_examples, sequence_length, token_features}` where
+
+`num_examples` is the number of examples in the data set
+`sequence_length` is the length of each text sequence
+`token_features` is the size of the feature space for each token
+
+For example, if you had 32 text examples, each 255 characters long tokenized at the characterlevel and one-hot encoded with 100 possible characters, the shape of your dataset would be `{32, 255, 100}`.
+
+You can also tokenize text into a sequence of integers such that the shape will end up being `{num_examples, sequence_length}`.
+
+For example, if you had the sentences: `["My name is Sean", "I love Elixir"]`. Assuming each word represents a unique token, the tensor might look like
+
+```
+#Nx.Tensor<
+  s64[2][4]
+  [
+    [32, 49, 27, 5],
+    [68, 34, 55, 0]
+  ]
+>
+```
+
+Note the second sequence has an additional token at the end called a _padding token_ such that it's sequence length matches the length of all the sequences in the dataset.
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Going from def to defn
+
+Everything thus far has been running in pure Elixir, which is fine for these examples, but we will need the power of `defn` to harness the speed required to power true ML computations.
+
+A typical example of a `def` function looks like this:
+
+```
+defmodule MyModule do
+  def adds_one(x) do
+    Nx.add(x, 1)
+  end
+end
+```
+
+This code runs the Nx code without any acceleration. To fix this so that it does have acceleration, we would write:
+
+```
+defmodule MyModule do
+  import Nx.Defn
+
+  defn adds_one(x) do
+    Nx.add(x, 1)
+  end
+end
+```
+
+`defn` is used for _numerical definitions_, which are Elixir functions that are JIT compiled using one of the Nx compilers. Numerical definitions make use of a multi-stage programming model. On function invocation, rather than executing the function, Nx computes an expression representation of the program, then gives that expression to an Nx compiler like EXLA. EXLA traverses the expression, and compiles an optimized program for the given expression, which can then be executed on the CPU or GPU.
+
+Let's see it...
+
+```elixir
+defmodule MyModule do
+  import Nx.Defn
+
+  defn adds_one(x) do
+    Nx.add(x, 1) |> print_expr()
+  end
+end
+
+MyModule.adds_one(Nx.tensor([1,2,3]))
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[3]
+  
+  Nx.Defn.Expr
+  parameter a:0   s64[3]
+  b = add 1, a    s64[3]
+>
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Nx.Tensor<
+  s64[3]
+  [2, 3, 4]
+>
+```
+
+Nx compilers and numerical definitions are how Nx gets around the limitation of immutability. Let's further explore the performance boost with the implementation of a common machine learning algorithm, _softmax_.
+
+Softmax computes the normalized probability distribution based on input weights. This means it assigns each input weight a probability between 0 and 1, and the valu eof all weights sums to 1. Technically, this is an unstable implementation of softmax--it overflows for large values of `n`.
+
+The following code creates a random tensor with one million elements, and then runs two benchmarks. The first uses JIT compilation and the second uses regular Elixir.
+
+```elixir
+defmodule Softmax do
+  import Nx.Defn
+
+  defn softmax(n), do: Nx.exp(n) / Nx.sum(Nx.exp(n))
+end
+
+key = Nx.Random.key(42)
+{tensor, _key} = Nx.Random.uniform(key, shape: {1_000_000})
+
+Benchee.run(
+  %{
+    "JIT with EXLA" => fn ->
+      apply(EXLA.jit(&Softmax.softmax/1), [tensor])
+    end,
+    "Regular Elixir" => fn ->
+      Softmax.softmax(tensor)
+    end
+  }
+)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+Warning: the benchmark JIT with EXLA is using an evaluated function.
+  Evaluated functions perform slower than compiled functions.
+  You can move the Benchee caller to a function in a module and invoke `Mod.fun()` instead.
+  Alternatively, you can move the benchmark into a benchmark.exs file and run mix run benchmark.exs
+
+Warning: the benchmark Regular Elixir is using an evaluated function.
+  Evaluated functions perform slower than compiled functions.
+  You can move the Benchee caller to a function in a module and invoke `Mod.fun()` instead.
+  Alternatively, you can move the benchmark into a benchmark.exs file and run mix run benchmark.exs
+
+Operating System: Linux
+CPU Information: Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz
+Number of Available Cores: 12
+Available memory: 31.22 GB
+Elixir 1.17.2
+Erlang 27.0.1
+JIT enabled: true
+
+Benchmark suite executing with the following configuration:
+warmup: 2 s
+time: 5 s
+memory time: 0 ns
+reduction time: 0 ns
+parallel: 1
+inputs: none specified
+Estimated total run time: 14 s
+
+Benchmarking JIT with EXLA ...
+Benchmarking Regular Elixir ...
+Calculating statistics...
+Formatting results...
+
+Name                     ips        average  deviation         median         99th %
+JIT with EXLA         247.77        4.04 ms    ±28.68%        3.52 ms        7.13 ms
+Regular Elixir          2.22      451.06 ms     ±3.63%      447.48 ms      500.20 ms
+
+Comparison: 
+JIT with EXLA         247.77
+Regular Elixir          2.22 - 111.76x slower +447.02 ms
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+%Benchee.Suite{
+  system: %Benchee.System{
+    elixir: "1.17.2",
+    erlang: "27.0.1",
+    jit_enabled?: true,
+    num_cores: 12,
+    os: :Linux,
+    available_memory: "31.22 GB",
+    cpu_speed: "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz"
+  },
+  configuration: %Benchee.Configuration{
+    parallel: 1,
+    time: 5000000000.0,
+    warmup: 2000000000.0,
+    memory_time: 0.0,
+    reduction_time: 0.0,
+    pre_check: false,
+    formatters: [Benchee.Formatters.Console],
+    percentiles: ~c"2c",
+    print: %{configuration: true, benchmarking: true, fast_warning: true},
+    inputs: nil,
+    input_names: [],
+    save: false,
+    load: false,
+    unit_scaling: :best,
+    assigns: %{},
+    before_each: nil,
+    after_each: nil,
+    before_scenario: nil,
+    after_scenario: nil,
+    measure_function_call_overhead: false,
+    title: nil,
+    profile_after: false
+  },
+  scenarios: [
+    %Benchee.Scenario{
+      name: "JIT with EXLA",
+      job_name: "JIT with EXLA",
+      function: #Function<43.39164016/0 in :erl_eval.expr/6>,
+      input_name: :__no_input,
+      input: :__no_input,
+      before_each: nil,
+      after_each: nil,
+      before_scenario: nil,
+      after_scenario: nil,
+      tag: nil,
+      run_time_data: %Benchee.CollectionData{
+        statistics: %Benchee.Statistics{
+          average: 4036001.9062247374,
+          ips: 247.7699523525242,
+          std_dev: 1157349.3657188287,
+          std_dev_ratio: 0.2867563971993783,
+          std_dev_ips: 71.04961887087146,
+          median: 3520600.0,
+          percentiles: %{50 => 3520600.0, 99 => 7125021.999999986},
+          mode: [3112000, 3126800, 3010001, 3542200, 3539900, 3176200, 3229600, 3458000, 3220700,
+           3316900, 3134600, 3144000, 3160300, 3704400, 3162600, 3092200, 3155001, 3116000, 3193300,
+           3422900, 3162400, 3990900, 3317100, 3360700, 3865700, 3455700, ...],
+          minimum: 2847100,
+          maximum: 11949301,
+          relative_more: nil,
+          relative_less: nil,
+          absolute_difference: nil,
+          sample_size: 1237
+        },
+        samples: [4312200, 3489300, 3665301, 6210200, 4010900, 3248300, 3233000, 6418200, 3765100,
+         4729501, 3818700, 5797500, 3390300, 3448000, 3539900, 5830900, 3612800, 3451801, 3309300,
+         6382400, 3218400, 3312100, 3503800, 6354100, 3475700, 3403001, 3116000, 6197000, 3455200,
+         3467700, 3910400, 6003300, 3462200, ...]
+      },
+      memory_usage_data: %Benchee.CollectionData{
+        statistics: %Benchee.Statistics{
+          average: nil,
+          ips: nil,
+          std_dev: nil,
+          std_dev_ratio: nil,
+          std_dev_ips: nil,
+          median: nil,
+          percentiles: nil,
+          mode: nil,
+          minimum: nil,
+          maximum: nil,
+          relative_more: nil,
+          relative_less: nil,
+          absolute_difference: nil,
+          sample_size: 0
+        },
+        samples: []
+      },
+      reductions_data: %Benchee.CollectionData{
+        statistics: %Benchee.Statistics{
+          average: nil,
+          ips: nil,
+          std_dev: nil,
+          std_dev_ratio: nil,
+          std_dev_ips: nil,
+          median: nil,
+          percentiles: nil,
+          mode: nil,
+          minimum: nil,
+          maximum: nil,
+          relative_more: nil,
+          relative_less: nil,
+          absolute_difference: nil,
+          sample_size: 0
+        },
+        samples: []
+      }
+    },
+    %Benchee.Scenario{
+      name: "Regular Elixir",
+      job_name: "Regular Elixir",
+      function: #Function<43.39164016/0 in :erl_eval.expr/6>,
+      input_name: :__no_input,
+      input: :__no_input,
+      before_each: nil,
+      after_each: nil,
+      before_scenario: nil,
+      after_scenario: nil,
+      tag: nil,
+      run_time_data: %Benchee.CollectionData{
+        statistics: %Benchee.Statistics{
+          average: 451059006.5,
+          ips: 2.2170048388114827,
+          std_dev: 16374882.355082864,
+          std_dev_ratio: 0.03630319341618748,
+          std_dev_ips: 0.0804843554679968,
+          median: 447477540.0,
+          percentiles: %{50 => 447477540.0, 99 => 500198356.0},
+          mode: nil,
+          minimum: 436576236,
+          maximum: 500198356,
+          relative_more: 111.7588685486819,
+          relative_less: 0.008947835755552611,
+          absolute_difference: 447023004.5937753,
+          sample_size: 12
+        },
+        samples: [436809237, 500198356, 447329940, 453354542, 436576236, 444992339, 447861941,
+         447625140, 453326841, 451326141, 446626140, 446681225]
+      },
+      memory_usage_data: %Benchee.CollectionData{
+        statistics: %Benchee.Statistics{
+          average: nil,
+          ips: nil,
+          std_dev: nil,
+          std_dev_ratio: nil,
+          std_dev_ips: nil,
+          median: nil,
+          percentiles: nil,
+          mode: nil,
+          minimum: nil,
+          maximum: nil,
+          relative_more: nil,
+          relative_less: nil,
+          absolute_difference: nil,
+          sample_size: 0
+        },
+        samples: []
+      },
+      reductions_data: %Benchee.CollectionData{
+        statistics: %Benchee.Statistics{
+          average: nil,
+          ips: nil,
+          std_dev: nil,
+          std_dev_ratio: nil,
+          std_dev_ips: nil,
+          median: nil,
+          percentiles: nil,
+          mode: nil,
+          minimum: nil,
+          maximum: nil,
+          relative_more: nil,
+          relative_less: nil,
+          absolute_difference: nil,
+          sample_size: 0
+        },
+        samples: []
+      }
+    }
+  ]
+}
+```
+
+Rather than explicityly calling `EXLA.jit/2` like above, we can tell Nx to always JIT compile numerical definitions with a given compiler by setting `defn` options like this:
+
+`Nx.Defn.global_default_options(compiler: EXLA)`. Using this option, the above benchmarks will now essentially be the same.
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Backend or Compiler?
+
+There are two fundamental ways of speeding up numerical definitions: backends and compilers. The relationship between backends and compilers is kind of like the relationship between interpreted programming languages and compiled programming languages.
+
+Nx **backends** are implementations of the Nx library which eagerly evaluate Nx functions. The default backend is `Nx.BinaryBackend`, which uses pure Elixir to manipulate tensors. Backends don't get to use fusion or other compiler optimizations, so they are slower, but you can more rapidly prototype as you don't need to structure your code into modules and numerical definitions. It's also more flexible, since you don't need to adhere to a numerical definitions strict programming model.
+
+You can set a default backend in a number of ways:
+
+`Nx.default_backend(EXLA.Backend)` for example, or in the app config
+
+`config :nx, default_backend: EXLA.Backend`
+
+Nx **compilers** implement the multi-stage programming model mentioned before. Compilers are more performant but require a stricter programming model. In addition to `Nx.Defn.global_default_options(compiler: <compiler>)` you can set it in the app config:
+
+`config :nx, :default_options, [compiler: EXLA]`
+
+There are some pitfalls when settin a default compiler for the application. To avoid them, it's often recommended to only set a default backend, and then explicitly JIT-compile functions when you deem it necessary.

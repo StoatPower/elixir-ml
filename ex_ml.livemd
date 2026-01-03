@@ -1,0 +1,165 @@
+# Elixir ML 1
+
+```elixir
+Mix.install([
+  {:axon, "~> 0.6.1"},
+  {:nx, "~> 0.7.3"},
+  {:explorer, "~> 0.8.3"},
+  {:kino, "~> 0.13.2"}
+])
+```
+
+## Chapter 1: Make Machines That Learn
+
+### Preparing the Data for Training
+
+```elixir
+# The Explorer queries API includes macros for many manipulation tasks
+require Explorer.DataFrame, as: DF
+
+# load the sample data set included with Explorer
+iris = Explorer.Datasets.iris()
+```
+
+```elixir
+# Compute standardization z-scores
+# calculate the mean and variance, then reduce each value in 
+# the series by the mean and divide by the variance.
+# Notice no need to use Enum.map or Enum.reduce, b/c we took
+# advantage of the DF.mutate/2 function which mutates the columns
+# according to the second arg. Then across/1 is used to access the
+# columns given in the list of column names
+cols = ~w(sepal_width sepal_length petal_length petal_width)
+normalized_iris = 
+  DF.mutate(
+    iris,
+    for col <- across(^cols) do
+      {col.name, (col - mean(col)) / variance(col)}
+    end
+  )
+```
+
+```elixir
+# Convert the `species` column to a categorical feature so it's
+# treated properly when converting the DataFrame to a tensor
+normalized_iris = DF.mutate(normalized_iris, [
+  species: Explorer.Series.cast(species, :category)
+])
+```
+
+```elixir
+# To simulate a real world environment, shuffle the data
+# (it was ordered by species orginally)
+shuffled_normalized_iris = DF.shuffle(normalized_iris)
+```
+
+### Splitting Into Training and Test Sets
+
+```elixir
+# It's important to set aside a small percentage of the original dataset
+# to use as a holdout set--a set that the model never sees during training
+# and which is used to evaluate performance on after training
+train_df = DF.slice(shuffled_normalized_iris, 0..119)
+test_df = DF.slice(shuffled_normalized_iris, 120..149)
+```
+
+### Further Preparing Data For Training
+
+```elixir
+# We need to convert our training and testing labels to one-hot encoded tensors. 
+feature_columns = [
+  "sepal_length",
+  "sepal_width",
+  "petal_length",
+  "petal_width"
+]
+
+x_train = Nx.stack(train_df[feature_columns], axis: -1)
+y_train = 
+  train_df["species"]
+  |> Nx.stack(axis: -1)
+  |> Nx.equal(Nx.iota({1, 3}, axis: -1))
+
+x_test = Nx.stack(test_df[feature_columns], axis: -1)
+y_test = 
+  test_df["species"]
+  |> Nx.stack(axis: -1)
+  |> Nx.equal(Nx.iota({1, 3}, axis: -1))
+```
+
+### Multinomial Logistic Regression with Axon
+
+Training a ML model in Axon boils down to three steps:
+
+1. Define the model
+2. Create an input pipeline
+3. Declare and run the training loop
+
+#### Model Definition
+
+```elixir
+# A basic multinomial logistic regression model
+# This model transforms the data into three probabilities
+# representing the probability that a given example belongs
+# to one of the three classes
+model = 
+  Axon.input("iris_features", shape: {nil, 4})
+  |> Axon.dense(3, activation: :softmax)
+
+# Visualize the model as a graph
+Axon.Display.as_graph(model, Nx.template({1, 4}, :f32))
+```
+
+#### Input Pipeline
+
+Axon implements minibatch training with gradient descent. In other words, the training API performs updates to the model iteratively.
+
+```elixir
+# Allow Axon to be able to grab data from the input pipeline for
+# multiple steps over a given training run.
+# Axon expects input data to be in tuples of {features, targets}.
+data_stream = Stream.repeatedly(fn ->
+  {x_train, y_train}
+end)
+```
+
+#### Training Loop
+
+Axon.Loop is the primary API for training models with gradient descent. It is essentially the following, called a "single iteration":
+
+1. Grab inputs from the input pipeline
+2. Make predictions from inputs
+3. Determine how good the predictions were
+4. Update the model based on prediction fitness
+5. Repeat
+
+Multiple iterations can be grouped to form a single "epoch", typically meaning a pass through every exapmle in the training set.
+
+```elixir
+# Declare a supervised training loop with the :categorical_cross_entropy
+# loss function using the :sgd (or stochastic gradient descent) option.
+# Tell it to keep track of the accuracy during training.
+# Then run the loop for 10 epochs, each with 500 iterations pulled from
+# the input pipeline.
+# The output is the trained model state.
+trained_model_state =
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, :sgd)
+  |> Axon.Loop.metric(:accuracy)
+  |> Axon.Loop.run(data_stream, %{}, iterations: 500, epochs: 10)
+
+# Even though accuracy quickly improves beyond 90%, recall that it is
+# actually a meaningless metric on the training set. We need to test
+# it against the test set, to get an idea of how well it performs
+```
+
+### Evaluating the Trained Model
+
+```elixir
+data = [{x_test, y_test}]
+
+model
+|> Axon.Loop.evaluator()
+|> Axon.Loop.metric(:accuracy)
+|> Axon.Loop.run(data, trained_model_state)
+```

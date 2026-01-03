@@ -1,0 +1,507 @@
+<!-- livebook:{"persist_outputs":true} -->
+
+# Ch 7 - Learn to See
+
+```elixir
+Mix.install([
+  {:axon, "~> 0.7"},
+  {:nx, "~> 0.9.2"},
+  {:exla, "~> 0.9.2"},
+  {:stb_image, "~> 0.6.10"},
+  {:kino, "~> 0.15.3"},
+  {:table_rex, "~> 3.1.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+```
+
+## Building an Input Pipeline
+
+```elixir
+defmodule CatsAndDogs do
+  def pipeline(paths, batch_size, target_height, target_width) do
+    paths
+    |> Enum.shuffle()
+    |> Task.async_stream(&parse_image/1, 
+      max_concurrency: System.schedulers_online(),
+      ordered: false,
+      on_timeout: :kill_task
+    )
+    |> Stream.filter(fn
+      {:ok, {%StbImage{}, _}} -> true
+      _ -> false
+    end)
+    |> Stream.map(&to_tensors(&1, target_height, target_width))
+    |> Stream.chunk_every(batch_size, batch_size, :discard)
+    |> Stream.map(fn chunks ->
+      {img_chunk, label_chunk} = Enum.unzip(chunks)
+      {Nx.stack(img_chunk), Nx.stack(label_chunk)}
+    end)
+  end
+
+  def pipeline_with_augmentations(paths, batch_size, target_height, target_width) do
+    paths
+    |> Enum.shuffle()
+    |> Task.async_stream(&parse_image/1, 
+      max_concurrency: System.schedulers_online(),
+      ordered: false,
+      on_timeout: :kill_task
+    )
+    |> Stream.filter(fn
+      {:ok, {%StbImage{}, _}} -> true
+      _ -> false
+    end)
+    |> Stream.map(&to_tensors(&1, target_height, target_width))
+    |> Stream.map(&random_flip(&1, :height))
+    |> Stream.map(&random_flip(&1, :width))
+    |> Stream.chunk_every(batch_size, batch_size, :discard)
+    |> Stream.map(fn chunks ->
+      {img_chunk, label_chunk} = Enum.unzip(chunks)
+      {Nx.stack(img_chunk), Nx.stack(label_chunk)}
+    end)
+  end
+
+  defp parse_image(path) do
+    label = if String.contains?(path, "cat"), do: 0, else: 1
+
+    case StbImage.read_file(path) do
+      {:ok, img} -> {img, label}
+      _error -> :error
+    end
+  end
+
+  defp to_tensors({:ok, {img, label}}, target_height, target_width) do
+    img_tensor =
+      img
+      |> StbImage.resize(target_height, target_width)
+      |> StbImage.to_nx()
+      |> Nx.divide(255)
+    label_tensor = Nx.tensor([label])
+    {img_tensor, label_tensor}
+  end
+
+  defp random_flip({image, label}, axis) do
+    if :rand.uniform() < 0.5 do
+      {Nx.reverse(image, axes: [axis]), label}
+    else
+      {image, label}
+    end
+  end
+end
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:module, CatsAndDogs, <<70, 79, 82, 49, 0, 0, 25, ...>>, {:random_flip, 2}}
+```
+
+```elixir
+{test_paths, train_paths} = 
+  Path.wildcard("data/train/*.jpg")
+  |> Enum.shuffle()
+  |> Enum.split(1000)
+batch_size = 128
+target_height = 96
+target_width = 96
+train_pipeline = CatsAndDogs.pipeline(
+  train_paths, batch_size, target_height, target_width
+)
+test_pipeline = CatsAndDogs.pipeline(
+  test_paths, batch_size, target_height, target_width
+)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Stream<[
+  enum: #Stream<[
+    enum: #Function<3.113210997/2 in Task.build_stream/3>,
+    funs: [#Function<39.118167795/1 in Stream.filter/2>, #Function<49.118167795/1 in Stream.map/2>,
+     #Function<3.118167795/1 in Stream.chunk_while/4>]
+  ]>,
+  funs: [#Function<49.118167795/1 in Stream.map/2>]
+]>
+```
+
+```elixir
+Enum.take(train_pipeline, 1)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  {#Nx.Tensor<
+     f32[128][height: 96][width: 96][channels: 3]
+     EXLA.Backend<host:0, 0.2784593100.1940520991.86161>
+     [
+       [
+         [
+           [0.4627451002597809, 0.5176470875740051, 0.48627451062202454],
+           [0.6078431606292725, 0.7137255072593689, 0.7215686440467834],
+           [0.5647059082984924, 0.6352941393852234, 0.6196078658103943],
+           [0.4627451002597809, 0.5607843399047852, 0.5686274766921997],
+           [0.46666666865348816, 0.6117647290229797, 0.658823549747467],
+           [0.5411764979362488, 0.6470588445663452, 0.6627451181411743],
+           [0.47058823704719543, 0.5843137502670288, 0.6039215922355652],
+           [0.46666666865348816, 0.615686297416687, 0.658823549747467],
+           [0.6039215922355652, 0.6823529601097107, 0.6784313917160034],
+           [0.5607843399047852, 0.6000000238418579, 0.5803921818733215],
+           [0.5882353186607361, 0.6705882549285889, 0.6470588445663452],
+           [0.4745098054409027, 0.6039215922355652, 0.5882353186607361],
+           [0.45490196347236633, 0.5921568870544434, 0.5921568870544434],
+           [0.5372549295425415, 0.6509804129600525, 0.658823549747467],
+           [0.5215686559677124, 0.6000000238418579, 0.6000000238418579],
+           [0.6000000238418579, 0.6666666865348816, 0.6431372761726379],
+           ...
+         ],
+         ...
+       ],
+       ...
+     ]
+   >,
+   #Nx.Tensor<
+     s32[128][1]
+     EXLA.Backend<host:0, 0.2784593100.1940520991.86162>
+     [
+       [0],
+       [0],
+       [0],
+       [1],
+       [0],
+       [1],
+       [0],
+       [1],
+       [0],
+       [1],
+       [1],
+       [0],
+       [1],
+       [1],
+       [0],
+       [0],
+       [1],
+       [0],
+       [1],
+       [1],
+       [1],
+       [0],
+       [1],
+       [1],
+       [0],
+       [0],
+       [0],
+       [1],
+       [1],
+       [1],
+       [0],
+       [0],
+       [1],
+       [0],
+       [0],
+       [1],
+       [1],
+       [0],
+       [0],
+       [1],
+       [0],
+       [0],
+       [1],
+       [0],
+       [0],
+       [0],
+       [1],
+       ...
+     ]
+   >}
+]
+```
+
+<!-- livebook:{"branch_parent_index":0} -->
+
+## Trying to See with MLPs
+
+```elixir
+mlp_model =
+  Axon.input("images", shape: {nil, target_height, target_width, 3})
+  |> Axon.flatten()
+  |> Axon.dense(256, activation: :relu)
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Axon<
+  inputs: %{"images" => {nil, 96, 96, 3}}
+  outputs: "sigmoid_0"
+  nodes: 8
+>
+```
+
+```elixir
+mlp_trained_model_state =
+  mlp_model
+  |> Axon.Loop.trainer(:binary_cross_entropy, :adam)
+  |> Axon.Loop.metric(:accuracy)
+  |> Axon.Loop.run(train_pipeline, Axon.ModelState.empty(), epochs: 5, compiler: EXLA)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+
+20:40:38.552 [debug] Forwarding options: [compiler: EXLA] to JIT compiler
+Epoch: 0, Batch: 150, accuracy: 0.5245759 loss: 0.9886234
+Epoch: 1, Batch: 150, accuracy: 0.5769350 loss: 0.8292925
+Epoch: 2, Batch: 150, accuracy: 0.6009935 loss: 0.7756138
+Epoch: 3, Batch: 150, accuracy: 0.6102546 loss: 0.7458174
+Epoch: 4, Batch: 150, accuracy: 0.6110305 loss: 0.7283031
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Axon.ModelState<
+  Parameters: 7111169 (28.44 MB)
+  Trainable Parameters: 7111169 (28.44 MB)
+  Trainable State: 0, (0 B)
+>
+```
+
+```elixir
+mlp_model
+|> Axon.Loop.evaluator()
+|> Axon.Loop.metric(:accuracy)
+|> Axon.Loop.run(test_pipeline, mlp_trained_model_state, compiler: EXLA)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+
+20:50:10.442 [debug] Forwarding options: [compiler: EXLA] to JIT compiler
+Batch: 6, accuracy: 0.6026786
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+%{
+  0 => %{
+    "accuracy" => #Nx.Tensor<
+      f32
+      EXLA.Backend<host:0, 0.2583255613.323616792.210859>
+      0.6026785969734192
+    >
+  }
+}
+```
+
+<!-- livebook:{"branch_parent_index":0} -->
+
+## Introducing CNNs
+
+```elixir
+path = "data/train/dog.5.jpg"
+img = 
+  path
+  |> StbImage.read_file!()
+  |> StbImage.to_nx()
+  |> Nx.transpose(axes: [:channels, :height, :width])
+  |> Nx.new_axis(0)
+
+kernel = Nx.tensor([
+  [-1, 0, 1],
+  [-1, 0, 1], 
+  [-1, 0, 1]
+])
+kernel = kernel |> Nx.reshape({1, 1, 3, 3}) |> Nx.broadcast({3, 3, 3, 3})
+
+img
+|> Nx.conv(kernel)
+|> Nx.as_type({:u, 8})
+|> Nx.squeeze(axes: [0])
+|> Nx.transpose(axes: [:height, :width, :channels])
+|> Kino.Image.new()
+```
+
+```elixir
+cnn_model = 
+  Axon.input("images", shape: {nil, 96, 96, 3})
+  |> Axon.conv(32, kernel_size: {3, 3}, padding: :same, activation: :relu)
+  |> Axon.max_pool(kernel_size: {2, 2}, strides: [2, 2])
+  |> Axon.conv(64, kernel_size: {3, 3}, padding: :same, activation: :relu)
+  |> Axon.max_pool(kernel_size: {2, 2}, strides: [2, 2])
+  |> Axon.conv(128, kernel_size: {3, 3}, padding: :same, activation: :relu)
+  |> Axon.max_pool(kernel_size: {2, 2}, strides: [2, 2])
+  |> Axon.flatten()
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Axon<
+  inputs: %{"images" => {nil, 96, 96, 3}}
+  outputs: "sigmoid_0"
+  nodes: 15
+>
+```
+
+```elixir
+template = Nx.template({1, 96, 96, 3}, :f32)
+Axon.Display.as_graph(cnn_model, template)
+```
+
+```elixir
+cnn_trained_model_state =
+  cnn_model
+  |> Axon.Loop.trainer(:binary_cross_entropy, :adam)
+  |> Axon.Loop.metric(:accuracy)
+  |> Axon.Loop.run(train_pipeline, Axon.ModelState.empty(), epochs: 5, compiler: EXLA)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+
+21:16:13.255 [debug] Forwarding options: [compiler: EXLA] to JIT compiler
+Epoch: 0, Batch: 150, accuracy: 0.6017694 loss: 0.6591349
+Epoch: 1, Batch: 150, accuracy: 0.7182844 loss: 0.6044959
+Epoch: 2, Batch: 150, accuracy: 0.7802669 loss: 0.5577939
+Epoch: 3, Batch: 150, accuracy: 0.8172081 loss: 0.5197684
+Epoch: 4, Batch: 150, accuracy: 0.8323675 loss: 0.4904777
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Axon.ModelState<
+  Parameters: 2452801 (9.81 MB)
+  Trainable Parameters: 2452801 (9.81 MB)
+  Trainable State: 0, (0 B)
+>
+```
+
+```elixir
+cnn_model
+|> Axon.Loop.evaluator()
+|> Axon.Loop.metric(:accuracy)
+|> Axon.Loop.run(test_pipeline, cnn_trained_model_state, compiler: EXLA)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+
+22:22:03.477 [debug] Forwarding options: [compiler: EXLA] to JIT compiler
+Batch: 6, accuracy: 0.8002232
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+%{
+  0 => %{
+    "accuracy" => #Nx.Tensor<
+      f32
+      EXLA.Backend<host:0, 0.2784593100.1940783126.64844>
+      0.8002232313156128
+    >
+  }
+}
+```
+
+<!-- livebook:{"branch_parent_index":0} -->
+
+## Data Augmentation
+
+```elixir
+{test_paths, train_paths} = 
+  Path.wildcard("data/train/*.jpg")
+  |> Enum.shuffle()
+  |> Enum.split(1000)
+{test_paths, val_paths} = test_paths |> Enum.split(750)
+batch_size = 128
+target_height = 96
+target_width = 96
+train_pipeline = CatsAndDogs.pipeline_with_augmentations(
+  train_paths, batch_size, target_height, target_width
+)
+val_pipeline = CatsAndDogs.pipeline(
+  val_paths, batch_size, target_height, target_width
+)
+test_pipeline = CatsAndDogs.pipeline(
+  test_paths, batch_size, target_height, target_width
+)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Stream<[
+  enum: #Stream<[
+    enum: #Function<3.113210997/2 in Task.build_stream/3>,
+    funs: [#Function<39.118167795/1 in Stream.filter/2>, #Function<49.118167795/1 in Stream.map/2>,
+     #Function<3.118167795/1 in Stream.chunk_while/4>]
+  ]>,
+  funs: [#Function<49.118167795/1 in Stream.map/2>]
+]>
+```
+
+```elixir
+cnn_model =
+  Axon.input("images", shape: {nil, 96, 96, 3})
+  |> Axon.conv(32, kernel_size: {3, 3}, activation: :relu, padding: :same)
+  |> Axon.batch_norm() # added batch norm
+  |> Axon.max_pool(kernel_size: {2, 2}, strides: [2, 2])
+  |> Axon.conv(64, kernel_size: {3, 3}, activation: :relu, padding: :same)
+  |> Axon.batch_norm() # added batch norm
+  |> Axon.max_pool(kernel_size: {2, 2}, strides: [2, 2])
+  |> Axon.conv(128, kernel_size: {3, 3}, activation: :relu, padding: :same)
+  |> Axon.max_pool(kernel_size: {2, 2}, strides: [2, 2])
+  |> Axon.flatten()
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dropout(rate: 0.5) # Dropout layer
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+#Axon<
+  inputs: %{"images" => {nil, 96, 96, 3}}
+  outputs: "sigmoid_0"
+  nodes: 18
+>
+```
+
+```elixir
+cnn_trained_model_state =
+  cnn_model
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3))
+  |> Axon.Loop.metric(:accuracy)
+  |> Axon.Loop.validate(cnn_model, val_pipeline)
+  |> Axon.Loop.early_stop("validation_loss", mode: :min)
+  |> Axon.Loop.run(train_pipeline, Axon.ModelState.empty(), epochs: 100, compiler: EXLA)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+
+22:41:37.218 [debug] Forwarding options: [compiler: EXLA] to JIT compiler
+Epoch: 0, Batch: 0, accuracy: 0.4609375 loss: 0.0000000
+```
+
+```elixir
+cnn_model
+|> Axon.Loop.evaluator()
+|> Axon.Loop.metric(:accuracy)
+|> Axon.Loop.run(test_pipeline, cnn_trained_model_state, compiler: EXLA)
+```

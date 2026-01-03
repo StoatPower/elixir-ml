@@ -1,0 +1,26 @@
+# Ch 9 - Understand Text
+
+```elixir
+Mix.install([
+  {:scidata, "~> 0.1.11"},
+  {:axon, "~> 0.7.0"},
+  {:exla, "~> 0.9.2"},
+  {:nx, "~> 0.9.2"},
+  {:table_rex, "~> 3.1.1"},
+  {:kino, "~> 0.15.3"}
+])
+
+Nx.default_backend(EXLA.Backend)
+```
+
+## Getting the IMDB Review Dataset
+
+```elixir
+data = Scidata.IMDBReviews.download()
+
+{train_data, test_data} = 
+  data.review
+  |> Enum.zip(data.sentiment)
+  |> Enum.shuffle()
+  |> Enum.split(23_000)
+```

@@ -1,0 +1,404 @@
+# Elixir ML Ch 3
+
+```elixir
+Mix.install([
+  {:nx, "~> 0.7.3"},
+  {:exla, "~> 0.7.3"},
+  {:kino, "~> 0.13.2"},
+  {:stb_image, "~> 0.6.9"},
+  {:vega_lite, "~> 0.1.9"},
+  {:kino_vega_lite, "~> 0.1.13"}
+])
+
+Nx.default_backend(EXLA.Backend)
+```
+
+## Harness the Power of Math
+
+Linear algebra, probability, and vector calculus are the core mathematics behind machine learning. The power of Nx tensors and operations stem from the fact that they build on existing theory and operations from linear algebra. Deep learning especially relies heavily on linear algebra.
+
+#### The Building Blocks of Linear Algebra
+
+The fundamental object in linear algebra is the _vector_. Nx doesn't explicitly differentiate between scalars, vectors, and matrices. _Everything in Nx is a tensor._ Vectors are tensors with rank 1.
+
+```elixir
+a = Nx.tensor([1,2,3])
+b = Nx.tensor([4.0, 5.0, 6.0])
+c = Nx.tensor([1, 0, 1], type: {:u, 8})
+IO.inspect a, label: :a
+IO.inspect b, label: :b
+IO.inspect c, label: :c
+```
+
+Often in ML, these values map to real-world problems. I.E. - if you were trying to predict if a stock will move up or down, you might choose to represent stocks as a _vector of stock properties_ such as current price, price-to-earnings ratio, market cap, etc. You could then represent individual stocks as vectors.
+
+```
+goog_current_price = 2677.32
+goog_pe = 23.86
+goog_mkt_cap = 1760
+goog = Nx.tensor([goog_current_price, goog_pe, goog_mkt_cap])
+```
+
+Another object in linear algebra is the _scalar_ which is just a number. They are represented in Nx as rank 0 tensors, tensors with no shape. They can be represented like so, either:
+
+```
+i_am_scalar = Nx.tensor(5)
+i_am_scalar_also = 5 # prefer this for readability
+```
+
+Scalars are useful for encoding things such as discount rates or factors.
+
+A rank 2 (or higher) array of numbers is known as a _matrix_. For example, if you had information regarding multiple stocks, you can encode the entire collection of data as a matrix.
+
+```elixir
+goog_current_price = 2677.32
+goog_pe = 23.86
+goog_mkt_cap = 1760
+
+meta_current_price = 133.93
+meta_pe = 11.10
+meta_mkt_cap = 360
+
+stocks_matrix = Nx.tensor([
+  [goog_current_price, goog_pe, goog_mkt_cap],
+  [meta_current_price, meta_pe, meta_mkt_cap]
+])
+IO.inspect stocks_matrix # 2-d grid of numbers
+```
+
+Matrices are core to linear algebra as they can be conveniently used to represent _linear transformations_.
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Important Operations in Linear Algebra
+
+#### Vector Addition
+
+For Nx vectors, vector addition computes an _element-wise sum_ that adds individual components of vectors to obtain a new vector. An element-wise sum just adds individual elements along a tensor.
+
+For example, if you wanted to make conclusions about sales in the aggregate, you can just sum two vectors representing sales of multiple different products
+
+```elixir
+sales_day_1 = Nx.tensor([32, 10, 14])
+sales_day_2 = Nx.tensor([10, 24, 21])
+
+total_sales = Nx.add(sales_day_1, sales_day_2)
+```
+
+#### Scalar Multiplication
+
+The other fundamental property of a vector is _scalar multiplication_. In Nx, scalar multiplication is broadcasted multiplication of a scalar and a vector. Imagine you want to determine how your given sales volume will translate to revenue. You assume about 10% of sales will result in an item being returned, which means that only about 90% of each product sales will count towards revenue. You can represent this like so:
+
+```elixir
+keep_rate = 0.9
+unreturned_sales = Nx.multiply(keep_rate, total_sales)
+```
+
+Scalar multiplication is usuful for making a projection into the future. Element-wise multiplication also generalizes out to higher-dimension tensors in nx. However, it's not correct to call the element-wise multiplication of two N-dimensional tensors a scalar multiplication. Instead, you'll see it commonly referred to as a _Hadamard product_--a binary operation that multiplies matrices of the same size, element-wise.
+
+You can use this to convert sales totals to revenue, for example. Imagine you have another vector which represents the price of each product. You can multiply price by unreturned sales to get revenue per product.
+
+```elixir
+price_per_product = Nx.tensor([9.95, 10.95, 5.99])
+revenue_per_product = Nx.multiply(unreturned_sales, price_per_product)
+```
+
+#### Transpose
+
+The _transpose_ of a matrix is a matrix that's flipped along its diagonal, where the rows and columns of the matrix are swapped. In Nx, you can take the transpose of a matrix using `Nx.transpose/2`.
+
+Imagine you've decided to encode your sales data into a matrix. Each row of the matrix represents a day of sales while each column represents a sales data for a given product. You might want to flip this relationship, such that each column represents a day of sales and each row represents a product:
+
+```elixir
+sales_matrix = Nx.tensor([
+  [32, 10, 14],
+  [10, 24, 21]
+])
+Nx.transpose(sales_matrix)
+```
+
+The transpose operation also generalizes to higher-dimensions. Rather than simply fixing rows and columns, you can permute the dimensions of a tensor. For vectors, the transpose operation is an identity operation, returning the identical tensor, because Nx doens't differentiate between row-vectors and column-vectors.
+
+```elixir
+vector = Nx.tensor([1,2,3])
+Nx.transpose(vector)
+```
+
+**Matlab, however, does distinguish between row and column vectors. If this is important when using Nx, you can create a rank-2 tensor where one of the dimensions is 1.**
+
+#### Linear Transformations
+
+Linear transformations, also known as linear maps, are just functions that map inputs to outputs. They are special because they preserve linearity. This means they produce a different representation of an input, while still preserving its fundamental properties. This is useful, i.e., when you need to get a different or more convenient representation of the input.
+
+Imagine you have an image of a cat and you want to invert the colors. This can be done using a linear transformation like so:
+
+```elixir
+invert_color_channels = Nx.tensor([
+  [-1, 0, 0],
+  [0, -1, 0],
+  [0, 0, -1]
+])
+
+"./kitten.jpg"
+|> StbImage.read_file!()
+|> StbImage.resize(256, 256)
+|> StbImage.to_nx()
+|> Nx.dot(invert_color_channels)
+|> Nx.as_type({:u, 8})
+|> Kino.Image.new()
+```
+
+Most visual transformations map directly to linear transformations. You can use them to reverse images, rotate images, shear images, and more. Every linear transform is associated with a matrix and can be thought of as applying matrix multiplication between the input matrix and the transform matrix.
+
+In Nx, matrix multiplications are done with `Nx.dot/2` operator. Dot products between vectors are treated as normal dot products would be -- taking an element-wise product between each vector and then computing the sum.
+
+We can see the semantics of the Nx dot product in action here:
+
+```elixir
+vector = Nx.dot(Nx.tensor([1,2,3]), Nx.tensor([1,2,3]))
+vector_matrix = Nx.dot(Nx.tensor([1,2]), Nx.tensor([[1], [2]]))
+matrix_matrix = Nx.dot(Nx.tensor([[1,2]]), Nx.tensor([[3], [4]]))
+
+vector |> IO.inspect(label: :vector)
+vector_matrix |> IO.inspect(label: :vector_matrix)
+matrix_matrix |> IO.inspect(label: :matrix_matrix)
+```
+
+## Thinking Probabilistically
+
+Modern approaches to AI and ML are importantly contrasted with older methods by the acceptance of probabalistic methods over logic-based approaches. Logic-based systems grow exponentially with the difficulty of the problem, and they don't adapt well to chaotic systems. Modern approaches succeed because they embrace uncertainty as a rule.
+
+There are three primary tools used in ML to reason about data and make predictions:
+
+* probability theory
+* decision theory
+* information theory
+
+> Further reading:
+> 
+> _Pattern Recognition and Machine Learning_ or _Probabalistic Machine Learning_
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Reasoning About Uncertainty
+
+Scenarios where we have "perfect information" are very scarce, if not non-existent, in the real world. Logic-based methods rely on perfect information, thus are prone to failing in the real world.
+
+In the _Deep Learning Book_ the authors identify three sources of uncertainty that can arise in every problem:
+
+1. **Inherent stochasticity** - some problems are inherently _stochastic_, which means there is a source of uncertainty or randomness built in. The outcome will always be non-deterministic.
+2. **Incomplete observability** - if you don't know all the behavior characteristics governing a system, there will always be an element of uncertainty. You will never have access to every relevant variable in ML.
+3. **Incomplete modeling** - some models discard information intentionally, for example, it is common to downsample images for faster processing. Downsampling intentionally discards some information, thus the problem is not fully modeled.
+
+We need to understand, then, how to quantify uncertainty, how to interpret uncertain quantities, and how to use uncertainty to our advantage. **Probability** is a measure of uncertainty.
+
+When asking a question such as, "if you have two red balls and three blue balls in a hat, what is the probability you'll draw a red ball?", we are viewing the problem through the lense of _frequentist perspective_. This perspective of probability places an emphasis on repeated trials and long run frequencies of events. An example:
+
+```elixir
+simulation = fn key ->
+  {value, key} = Nx.Random.uniform(key)
+  if Nx.to_number(value) < 0.5, do: {0, key}, else: {1, key}
+end
+```
+
+This function creates a scalar random variable using `Nx.Random` and converts it to a regular Elixir number. It then checks whether the number is less than 0.5, and if so it returns 0, otherwise it returns 1. It also returns the updated key for use in subsequent iterations.
+
+Assuming the generator is perfectly random, how many times do you think it will return 1 if you run it 10 times? 100 times? 1000 times? 10000 times? Let's find out...
+
+```elixir
+key = Nx.Random.key(42)
+trials = [10, 100] #, 1000, 10_000]
+
+for n <- trials do
+  Enum.map_reduce(1..n, key, fn _, key -> simulation.(key) end)
+  |> elem(0)
+  |> Enum.sum()
+  |> IO.inspect()
+end
+```
+
+From the frequentist perspective, the higher the number of iterations, the closer to exactly 1/2 our result becomes. So for infinite trials, we would expect and see exactly 1 out of every 2 trials for a 1 to return.
+
+The probability of the event occurring on an infinite time frame gives you a framework for discussing the expected results of a single simulation. _Notably, you can't come up with a logic-baesd rule to assess the result of individual runs, becuase they all have uncertainty built in._ **Instead, you can quantify the results of a single simulation with a probability that helps you express the uncertainty of the event.**
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### All About Bayes
+
+The frequentist interpretation is useful for easy to understand scenarios that are easily repeatable. **Many real world scenarios don't fit this criteria.**
+
+For example, if a doctor predicts there's a 60% chance a patient has some disease, what do they really mean? They aren't saying the patient has that chance of having the disease over an infinite number of trials, they are making a statement about the uncertainty that the patient has the disease given the information available to them. The _bayesian perspective_ is **fundamentally tied to available information, and probabilities are updated as more information becomes available.** Look up the Monty Hall problem for a good example.
+
+Bayes Theorem describes the _conditional probability_ of an event based on available information or the occurence of another event. It is a rule that describes how probabilities should be updated in the face of new evidence.
+
+Visually, using the Monty HalL Problem
+
+---
+
+| Door with car | I chose | If stay  | If switch |
+| ------------- | ------- | -------- | --------- |
+| A             | A       | Win car  | Win goat  |
+| A             | B       | Win goat | Win car   |
+| A             | C       | Win goat | Win car   |
+| B             | A       | Win goat | Win car   |
+| B             | B       | Win car  | Win goat  |
+| B             | C       | Win goat | Win car   |
+| C             | A       | Win goat | Win car   |
+| C             | B       | Win goat | Win car   |
+| C             | C       | Win car  | Win goat  |
+
+**Notice how in 6 of the 9 scenarios where you choose to switch, you win a car**
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Making Decisions
+
+_Decision theory_ provides a framework for acting optimally in the presence of uncertainty. First, you must consider your goals. Consider betting. You've been told your favorite sports team has a 60% chance of winning the next game. If your goal is to make money, it might make sense to bet _against_ your team becaues the potential reward might be too low. If your goal is to simply pick who will win the match, go with your team!
+
+In ML, you need to consider the objective of your model in order to make decisions after inference.
+
+#### Learning from Observations
+
+The final tool to consider in probabalistic ML is _information theory_, which provides a framework for reasoning about information in systems. It is the mathematical study of coding information in sequences and symbols and the study of how much information can be stored and transmitted in these mediums.
+
+In information theory, we are concerned with the degree of surprise of a particular observation. In other words, identifing anomolies.
+
+## Tracking Change
+
+Vector calculus is concered with the _differentiation_ and _integration_ of _vector fields_ or functions.
+
+### Understanding Differentiation
+
+A derivative is a measure of the instantaneous rate of change of a function. For example, position and velocity. The derivative of your position function gives you your velocity, or how fast your position is changing at a given point in time. Given a function, you can compute its derivative by hand to determine which input maximizes or minimizes the function. Think about maximizing profit based on the amount of berry trees a farm has. Nx can do this easy.
+
+For example, consider this function which models the profit of a berry farm given # of berry trees planted in a year.
+
+```elixir
+defmodule BerryFarm do
+  import Nx.Defn
+
+  defn profits(trees) do
+    trees
+    |> Nx.subtract(1)
+    |> Nx.pow(4)
+    |> Nx.negate()
+    |> Nx.add(Nx.pow(trees, 3))
+    |> Nx.add(Nx.pow(trees, 2))
+  end
+end
+```
+
+Visualized with VegaLite...
+
+```elixir
+trees = Nx.linspace(0, 4, n: 100)
+profits = BerryFarm.profits(trees)
+
+alias VegaLite, as: Vl
+
+Vl.new(title: "Berry Profits", width: 800, height: 640)
+|> Vl.data_from_values(%{
+  trees: Nx.to_flat_list(trees),
+  profits: Nx.to_flat_list(profits)
+})
+|> Vl.mark(:line, interpolate: :basis)
+|> Vl.encode_field(:x, "trees", type: :quantitative)
+|> Vl.encode_field(:y, "profits", type: :quantitative)
+```
+
+Now we can use Nx to compute and visualize the derivative of the profits, or how it changes with respect to the number of trees. Also note we can write the `profits/1` function in the `defn` function using standard math operators.
+
+```elixir
+defmodule BerryFarm2 do
+  import Nx.Defn
+
+  defn profits(trees) do
+    -((trees - 1) ** 4) + (trees ** 3) + trees ** 2
+  end
+
+  defn profits_derivative(trees) do
+    grad(trees, &profits/1)
+  end  
+end
+```
+
+```elixir
+trees = Nx.linspace(0, 4, n: 100)
+profits = BerryFarm2.profits(trees)
+profits_derivative = BerryFarm2.profits_derivative(trees)
+
+title = "Berry Profits and Profits Rate of Change"
+Vl.new(title: title, width: 800, height: 640)
+|> Vl.data_from_values(%{
+  trees: Nx.to_flat_list(trees),
+  profits: Nx.to_flat_list(profits),
+  profits_derivative: Nx.to_flat_list(profits_derivative)
+})
+|> Vl.layers([
+  Vl.new()
+  |> Vl.mark(:line, interpolate: :basis)
+  |> Vl.encode_field(:x, "trees", type: :quantitative)
+  |> Vl.encode_field(:y, "profits", type: :quantitative),
+  Vl.new()
+  |> Vl.mark(:line, interpolate: :basis)
+  |> Vl.encode_field(:x, "trees", type: :quantitative)
+  |> Vl.encode_field(:y, "profits_derivative", type: :quantitative)
+  |> Vl.encode(:color, value: "#ff0000")
+])
+```
+
+Note that the derivative of the profit function is 0 at exactly the same time your profit function maxes out. So by tracing the derivative until it reaches 0, you can find max/mins of the original function.
+
+In our code, we used the `grad/2` function in the `defn`. Why is it called this instead of `derivative` or something else? `grad/2` is a Nx function capable of taking the _gradient_ of a function.
+
+The gradient is the direction of greatest change of a scalar function. You can think of a scalar function as an Nx function which takes a rank-N tensor as input, and returns a scalar tensor as output. The gradient is like a heat-seeking missile attracted to change. So the gradient can be used to find maximums and minimums for high-dimensional inputs.
+
+Gradient descent is useful because often times you don't have access to the complete gradient of your objective function. Instead you need to look at a few samples at a time and move accordingly.
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Automatic Differentiation with defn
+
+A key feature of Nx is its ability to perform automatic differentiation, which is the process of computing derviaties from programs. It's far more accurate than numerically approxmiating gradients, and far more efficient than symbolic differentiation. **It's a rich field of research.** See the book _Evaluating Derivatives_ for more info.
+
+Let's explore...
+
+`my_function/1` takes the _element-wise cosine_, followed by the _element-wise exponential_ of an input tensor, and then takes the sum of the entire tensor.
+
+Remember, gradients are the direction of steepest change for scalar functions, so your function must return a scalar tensor. Gradients are also only valid for continuous value functions, so the return type must be floating-point.
+
+`grad_my_function/1` takes the gradient of `my_function/1` and returns the scalar floating point value.
+
+```elixir
+defmodule GradFun do
+  import Nx.Defn
+  
+  defn my_function(x) do
+    x
+    |> Nx.cos()
+    |> Nx.exp()
+    |> Nx.sum()
+    |> print_expr()
+  end
+
+  defn grad_my_function(x) do
+    grad(x, &my_function/1) |> print_expr()
+  end
+end
+
+GradFun.grad_my_function(Nx.tensor([1.0, 2.0, 3.0]))
+
+```
+
+Under the hood, Nx executes a _forward pass_ or _evaluation trace_ of the original function given the inputs. It computes the forward expression, then recursively applies the _chain-rule_ backwards through the forward trace toobtain the gradient of the original function. **This backwards evaluation of the chain-rule is called _backpropagation_ or _reverse-mode automatic differentiation_.**
+
+Recall differentiation rules:
+
+* The derivative of `cos(x)` is `negate(sin(x))`
+* The derivative of `exp(x)` is `exp(x)`
+
+_For a deeper dive, the Nx source code is a great place to look to understand the plumbing here._
+
+The output tensor represents the vector with a maximum rate of change with respect to your original input. _Why does this matter?_ Gradient-based optimization is a powerful form of optimization and is widely used in ML, especially in deep learning. With automatic differentiation, all you need is an objective function and you can optimize it with respect to some model parameters.
+
+In short, Nx allows you to focus on writing objective functions for your models and let Nx take care of the differentiation for you.

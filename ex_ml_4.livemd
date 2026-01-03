@@ -1,0 +1,374 @@
+# Elixir ML Ch 4
+
+```elixir
+Mix.install([
+  {:nx, "~> 0.7.3"},
+  {:exla, "~> 0.7.3"},
+  {:kino, "~> 0.13.2"},
+  {:stb_image, "~> 0.6.9"},
+  {:vega_lite, "~> 0.1.9"},
+  {:kino_vega_lite, "~> 0.1.13"}
+])
+
+Nx.default_backend(EXLA.Backend)
+```
+
+## Learning with Optimization
+
+Recall the three pillars of machine learning: linear algebra, probability, and vector calculus. Now we will see how these topics help frame ML as an optimization problem, and we will learn how to implement real techniques for solving it.
+
+At its core, a trained ML system transforms inputs into labels. An API like this is fundamentally what you want:
+
+```
+def predict(input) do
+  label = do_something(input)
+  label
+end
+```
+
+What do these transformations look like though? Think about a line as a visualization of two parameters: `m` or the slope of the line, and `b` or the intercept of the line. The line is like the `do_something/1` in the function above. In that context, it could look like this:
+
+```
+def predict(input, m, b) do
+  label = m * input + b
+  label
+end
+```
+
+Which ends up being a simplified example of _linear regression_. In practice, the forms of the transformations and parameters will vary from problem to problem and will typically have much higher _dimensionality_. In that light, this would be better generalized
+
+```
+def predict(input) do
+  label = f(input, params)
+  label
+end
+```
+
+Where `f` represents the transformation performed by the ML algorithm of choice, and `params` represents the learned parameters for the algorithm. The goal then is to find the parameters that best map inputs to labels with the function. Ideally ones that yield the best performance on the task at hand. **You want to _optimize_ `params` to achieve the best performance on the task.**
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Minimizing Risk to Maximize Performance
+
+If the goal is to end up with a `predict` function whose parameters are optimized to correctly assign labels to unseen inputs, we might wonder: _how do you optimize something you can't observe?_
+
+You optimize for performance on an available, observable training set, and hope it captures enough of the features of the unseen test set that it will optimize efficiently.
+
+During training you define a _loss function_ or a _cost function_ that you attempt to optimize with respect to your model's parameters. **The parameterized loss function is your overall objective function.** The relationship between model, parameters, loss function, and objective function in an ML problem look something like this in Elixir:
+
+```
+def model(params, inputs) do
+  labels = f(params, inputs)
+  labels
+end
+
+def loss(actual_labels, predicted_labels) do
+  loss_value = measure_difference(actual_labels, predicted_labels)
+  loss_value
+end
+
+def objective(params, actual_inputs, actual_labels) do
+  predicted_labels = model(params, actual_labels)
+  loss(actual_labels, predicted_labels)
+end
+```
+
+`model` is a function that uses `params` to transform `inputs` into `labels`. `loss` is a function that measures the difference between an actual label and a predicted label. They are supposed to give some indication or measure of correctness. The `objective` function is the `loss` function parameterized with the model and parameters. It measures the loss of the model with respect to true training examples. **The process of _learning_ in ML boils down to optimizing an objective function.**
+
+How does ML differ from pure optimization or curve fitting, then? Specifically, **ML is concerned with reducing _generalization error_, otherwise known as _risk_, on unseen inputs**. Technically, you have to optimize for _empirical risk_, which is performance on the _empirical distribution_ or training set. Theoretically, there is some relation b/t the two sets of inputs, so minimizing empirical risk is equivalent to minimizing true risk. In practice, there are always sources of error when trying to capture infinite distributions with finite data and compute.
+
+This process of reducing empirical risk is known as _empirical risk minimization (ERM)_ and is a key distinction between pure optimization and ML.
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Defining Objectives
+
+The definition of _best parameters_ for a model is subject to the constraints and objectives defined by you (recall defining SMART tasks). ML algorithms almost never directly optimize for the performance measures you actually care about. Instead, they use _surrogate loss functions_. These serve as proxies for true objectives. They are typically much easier to optimize, and doing so typically indirectly optimizes the performance objectives you care about.
+
+For example, it's common to use squared error as a surrogate for absolute error b/c it has properties that make its optimization easier. However, the choice of surrogate loss function depends on the ML task and type of model.
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Likelihood Estimation
+
+So what do loss functions actually measure? First, we need to understand _likelihood_. In statistics, the _likelihood function_ describes the probability of observed data as a function of its parameters. Think of it like a sort of truth meter. You optimize estimate parameters to maximize the likelihood that they are the same parameters that generate some "true" data. This process is known as _maximum likelihood estimation (MLE). **When using MLE, your loss function is a measure of similarity between functions.**
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Cross-entropy
+
+In ML, _cross-entropy_ is a term commonly used in the context of classification tasks. The meaning is given by the function:
+
+```
+defn binary_cross_entropy(y_true, y_pred) do
+  y_true * Nx.log(y_pred) - (1 - y_true) * Nx.log(1 - y_pred)
+end
+```
+
+The function assumes `y_true` is a label of 0 or 1, representing the binary class; and `y_pred` is a probability between 0 and 1, predicting the true label `y_true`.
+
+Cross-entropy as a loss function can also be used for categorical classification tasks, where the number of possible classes extends out indefinitely.
+
+> Note: the above implementation may not be numerically stable in all cases. Use
+> the implementations from Axon and Scholar
+
+<!-- livebook:{"break_markdown":true} -->
+
+#### Mean Squared Error
+
+_Mean squared error_ measures per-example loss as the average squared difference between true labels and predicted labels. It can be implemented like so:
+
+```
+defn mean_squared_error(y_true, y_pred) do
+  y_true
+  |> Nx.subtract(y_pred)
+  |> Nx.pow(2)
+  |> Nx.mean(axes: [-1])
+end
+```
+
+MSE is often used in place of _absolute error_ when optimizing objectives for regression tasks. Absolute error is the absolute difference between true labels and predicted labels, computed as `Nx.abs(Nx.subtract(y_true, y_pred))`.
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Converging to a Solution
+
+Most of the optimization algorithms used in ML don't have any guarantees of optimality, meaning the don't guarantee to find the best set of model parameters. The best set of model parameters are the _global optima_ of the entire parameter space. Finding globla optima is impossible when working with infinite parameter spaces and functions that must be numerically (not analytically) solved. Thus, optimization methods are mechanical and designed to loop until some desired performance threshold is met.
+
+While finding the global optima is nearly impossible, we can have our models converge on the _local optima_. We don't technically need to find the global optima in order to have a ML model perform well on a real-world task.
+
+## Regularizing to Generalize
+
+Recall that machine learning is concerned with performance on _unseen data_, more generally known as...well..._generalization_. The objective is to train models that generaliez well--performance on training data isn't necessarily important.
+
+In fact, sometimes you might have a model that performs worse than another on the training set, but better than the other model on a test set. How? By something known as _regularization_. But before we dive into that, we need to touch on _model capacity_ and both _overfitting_ and _underfitting_ a model.
+
+### Overfitting, Underfitting, and Capacity
+
+Recall learning about two frameworks for solving learning problems as optimization problems: **empirical risk minimization (ERM)** and **maximum likelikhood estimation (MLE)**. Both optimize model parameters with respect to errors on a training set, which means they are explicityly fitting functions to match training data. Thus, both are prone to **over-fitting**.
+
+Overfitting is a scenario in which a trained model has low training error but high generalization error. It means it is well fitted to the training set but then doesn't do as well on test data.
+
+Underfitting is a scenario in which a model doesn't even have low training error.
+
+Both over- and under-fitting are typically functions of a model's _capacity_. A model's capacity is its ability to fit many different functions.
+
+When designing ML models, you have to choose a _hypothesis space_ of functions. Ie. linear regression assumes the true model fits a linear model with respect to observation data, in other words, the hypothesis space for linear regression are restricted to linear functions.
+
+Models with higher capacity are more prone to overfitting than models with loewr capacity because they can fit a wider range of complex functions. **Designing good models means finding the balance between scenarios of overfitting and underfitting**.
+
+<!-- livebook:{"break_markdown":true} -->
+
+### Defining Regularization
+
+In ML, regularization is any technique used to combat _overfitting_, or more generally, to reduce generalization error.
+
+There are many forms of regularization, but here are two that are more or less universal to all ML algorithms:
+
+#### Complexity Penalties
+
+_Complexity penalties_ impose a cost at model evaluation time by adding a penalty term with some penalty weight. The penalty term is typically a function of the model's parameters. Ie. _weight decay_ is a common regularization penalty that introduces a penalty term to the _L2-Norm_ of the model's parameters.
+
+The L2-Norm can be interpreted as meaning "distance form the origin." For example, in 2-D space, the L2-Norm of the point {3,4} is, given by the distance formula.
+
+```
+defn distance(x, y) do
+  x
+  |> Nx.pow(2)
+  |> Nx.add(Nx.pow(y, 2))
+  |> Nx.sqrt()
+end
+```
+
+Using MSE (mean squared error loss) and weight decay, the complete objective function might look like:
+
+```
+def objective(params, actual_inputs, actual_labels) do
+  lambda = 0.5
+  predicted_labels = model(params, actual_inputs)
+  loss = mean_squared_error(actual_labels, actual_inputs)
+  penalty = l2_norm(params)
+
+  loss + lambda + penalty
+end
+```
+
+where `lambda` controls the strength of the weight-decay penalty, with higher `lambda` having a higher impact on model training. Weight-decay expresses the preference for smaller model weights. Mathematically, it constrains the feasible parameter space of a given model to those that lie closer to the origin. Intuitively, you can think of weight-decay as penalizing a model that gets too lconfident in particular weights.
+
+<!-- livebook:{"break_markdown":true} -->
+
+##### Early-Stopping
+
+Early-stopping is also a regularizer in which training is stopped if overfitting is deteceted, which is done with a _validation set_ or _holdout set_. These are portions of the original training data that aren't used to train, but to periodically monitor the model performance.
+
+One can generally begin to detect overfitting if training errors continue to decrease while validation errors begin to increase. Once detected, early-stopping short circuits training before the model overfits.
+
+## Descending Gradients
+
+Here we will implement _stochastic gradient descent_ to estimate true parameters used to generate some training data.
+
+Gradient descent is an optimization routine that is iterative and uses the gradients of a function evaluated at a particular point to minimize that particular function.
+
+Recall that gradients of a scalar function indicate the direction of steepest descent, which are then followed to find the minimum. Nx has automatic differentiation, making stochastic gradient descent easy.
+
+```elixir
+key = Nx.Random.key(42)
+
+# A random vector with length 32, each element is a 
+# random value between 0 and 1
+# Simply guessing or brute-forcing through all possible values
+# for each parameter component is impossible. 
+{true_params, new_key} = Nx.Random.uniform(key, shape: {32, 1})
+# The data-generating function is a linear combination of the inputs
+# and model parameters, computed with `Nx.dot` to get the dot product
+# of true params and input values
+true_function = fn params, x ->
+  Nx.dot(x, params) #|> Nx.cos()
+end
+
+# Each example is a tuple of {input, label} where `input` is a uniform
+# random vector and `label` is obtained by evaluating the true data-gen
+# function
+
+# generate and train 10_000 examples of training data
+{train_x, new_key} = Nx.Random.uniform(new_key, shape: {10_000, 32})
+train_y = true_function.(true_params, train_x)
+train_data = Enum.zip(Nx.to_batched(train_x, 1), Nx.to_batched(train_y, 1))
+
+# generate and test 10_000 examples of test data
+{test_x, _new_key} = Nx.Random.uniform(new_key, shape: {10_000, 32})
+test_y = true_function.(true_params, test_x)
+test_data = Enum.zip(Nx.to_batched(test_x, 1), Nx.to_batched(test_y, 1))
+```
+
+#### Getting a Good Initialization
+
+Stochastic gradient descent usually starts from a random set of parameters. **The goal is to find the best parameterization for a particular function.**
+
+But when you don't know much or anything about what the best parameters _should_ be, then you can't point your finger at a good starting point based on any reasoning. So typically you init params with a random uniform vector.
+
+#### Defining an Objective
+
+Now we need a _loss function_. The stated objective is to minimize mean squared error on an evaluation set, so we optimize for that directly by using MSE as the loss.
+
+```elixir
+defmodule SGD do
+  import Nx.Defn
+
+  defn init_random_params(key) do
+    Nx.Random.uniform(key, shape: {32, 1})
+  end
+
+  defn model(params, inputs) do
+    # Here we KNOW the form of true_function, so we can use the same form for
+    # the model. In reality, you won't, so you need to depend on your own 
+    # intuition about the data. So here, we know the original transforms the
+    # input with a dot product b/t it and true params--we just need to find out
+    # what the true params are.
+    labels = Nx.dot(inputs, params)
+    labels
+  end
+
+  defn mean_squared_error(y_true, y_pred) do
+    y_true
+    |> Nx.subtract(y_pred)
+    |> Nx.pow(2)
+    |> Nx.mean(axes: [-1])
+  end
+
+  defn loss(actual_label, predicted_label) do
+    loss_value = mean_squared_error(actual_label, predicted_label)
+    loss_value
+  end
+
+  # Makes predictions on `actual_inputs` and returns `loss/2` with 
+  # respect to `predicted_labels` and `actual_labels`. It's the indication
+  # of "depth" with respect to your current position.
+  defn objective(params, actual_inputs, actual_labels) do
+    predicted_labels = model(params, actual_inputs)
+    loss(actual_labels, predicted_labels)
+  end
+
+  # This function will 'step' us in the right direction
+  defn step(params, actual_inputs, actual_labels) do
+    {loss, params_grad} = value_and_grad(params, fn params ->
+      objective(params, actual_inputs, actual_labels)
+    end)
+    new_params = params - 1.0e-2 * params_grad # 1.0e-2 is the learning rate
+    {loss, new_params}
+  end
+
+  # Takes the trained model parameters and `test_data`, computes the loss
+  # for every example in `test_data` and then sums the losses for every
+  # example.
+  def evaluate(trained_params, test_data) do
+    test_data
+    |> Enum.map(fn {x, y} ->
+      prediction = model(trained_params, x)
+      loss(y, prediction)
+    end)
+    |> Enum.reduce(0, &Nx.add/2)
+  end
+
+  # Takes training `data` and an `itrations`param which controls the
+  # number of epochs. Makes use of Elixir's `for-reduce` syntax which
+  # iterates over some Enumerable, reducing some initial value with
+  # a reduction function. Here, we're reducing the initial params.
+  #
+  # The inner for-loop performs the real work of gradient descent by
+  # calling `step` on each example in `data` and returning the updated
+  # params. 
+  def train(data, iterations, key) do
+    {params, _key} = init_random_params(key)
+    loss = Nx.tensor(0.0)
+
+    {_, trained_params} =
+      for i <- 1..iterations, reduce: {loss, params} do
+        {loss, params} ->
+          for {{x, y}, j} <- Enum.with_index(data), reduce: {loss, params} do
+            {loss, params} ->
+            {batch_loss, new_params} = step(params, x, y)
+            avg_loss = Nx.add(Nx.mean(batch_loss), loss) |> Nx.divide(j + 1)
+            IO.write("\rEpoch: #{i}, Loss: #{Nx.to_number(avg_loss)}")
+            {avg_loss, new_params}
+        end
+      end
+    trained_params
+  end
+  
+end
+```
+
+```elixir
+# Get a baseline of performance from a random set of params
+key = Nx.Random.key(100)
+{random_params, _} = SGD.init_random_params(key)
+SGD.evaluate(random_params, test_data)
+```
+
+```elixir
+key = Nx.Random.key(0)
+trained_params = SGD.train(train_data, 1, key)
+```
+
+```elixir
+SGD.evaluate(trained_params, test_data)
+```
+
+## Peering into the Black Box
+
+### Hyperparameter Search
+
+_Hyperparameters_ are the details about an algorithm that aren't directly learnable but affect the structure and outcome of the model training process. **Learning rate** is a hyperparameter, for example.
+
+Hyperparameter search attempts to find hyperparameters that lead to the optimal performance of a model on an evaluation set. They can have a big impact on the evaluation of a model, so finding better hyperparameters can drastically improve model performance. **It is difficult, however, to use the idea of a differentiable objective function to describe hyperparameter seach.**
+
+Maximizing validation metrics is the typical name of the game, but quantifying this is not simple. Thus, it often relies on _black-box differentiation_ and _exhaustive search_. There are many approaches to black-box optimization, often seen in different forms of optimization used in contexts outside hyperparameter search. Some, such as evolutionary algorithms, can pose as viable alternatives to machine learning. Let's look at two such approaches: _evolutionary algorithms_ and _grid search_.
+
+#### Evolutionary Algorithms
+
+Class of optimization algorithms based on the principles of artificial selection. You generate a population of solutions to a problem (i.e., a set of hyperparameters), evaluate each solution in the population, and then combine the best solutions to form better solutions. Evolutionary algorithms can even be used in tandem with neural networks in a process called _neuroevolution_ in which the parameters and structure of a neural network are evolved through several generations to yield better networks. They are _easily parallelizable_ and benefit from the parallelization and acceleration Nx offers with its JIT compilation to CPU/GPU.
+
+#### Grid Search
+
+Grid search is actually just an exhaustive search over a discrete grid of parameters. It's the most common approach to hyperparameter optimization used in machine learning. You define which parameters you want to optimize for and what values you want to test for each parameter: for example, several different learning rates. Grid search will then try combinations of your hyperparameters and return the combination yielding the best model.
